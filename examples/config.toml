@@ -1,0 +1,54 @@
+# An example for ~/.config/roost/config.toml. `roost init` writes one from the sessions that
+# run now. Every setting is in the README.
+
+grace = "45s"
+tmux_session = "main"
+screen = "200x50"
+order = ["lead"]                       # this one starts first
+notify = "notify-send roost \"$ROOST_TEXT\""
+
+[limits]
+min_memory = "2G"
+min_disk = "50G"
+old_build = "3h"
+
+# claude asks this in a folder that it does not know. Answer it only if you trust the folders
+# below. Take the text and the keys from the screen of your version: here the first line is "No".
+#[[tool.claude.answer]]
+#text = "Yes, I trust this folder"
+#keys = ["Down", "Enter"]
+
+# The most important session: it comes back also after a normal exit.
+[[session]]
+name = "lead"
+dir = "~/src/project"
+command = "claude -n lead"
+window = "lead"
+always = true
+wake = "You were started again; you had stopped at about {since}. Read PLAN.md and go on."
+
+[[session]]
+name = "builder"
+dir = "~/src/project-builder"
+command = "claude -n builder"
+window = "team"
+position = 1
+busy = "test -e .roost-busy"           # this agent makes the file while it must not be restarted
+env = { TMPDIR = "~/.cache/builder-tmp" }
+
+# Under coor: roost runs `coor wrap --home ~/.coor-reviewer --tool codex -- codex`.
+[[session]]
+name = "reviewer"
+dir = "~/src/project-review"
+command = "codex"
+home = "~/.coor-reviewer"
+window = "team"
+position = 2
+
+# No agent, only a program that has to be there.
+[[session]]
+name = "monitor"
+kind = "program"
+dir = "~"
+command = "top"
+window = "lead"
