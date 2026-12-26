@@ -12,8 +12,8 @@ use crate::config::{Config, Kind, Session};
 use crate::procs::{self, Table};
 use crate::state::{Mark, State};
 use crate::tmux::Tmux;
-use crate::util::{ago, clock, now, quote, run, shell, which};
-use crate::{coor, layout};
+use crate::util::{ago, clock, complain, now, quote, run, shell, which};
+use crate::{coor, env, layout, server};
 
 /// The time limit for the commands of the settings.
 const COMMAND: Duration = Duration::from_secs(20);
@@ -65,11 +65,49 @@ pub fn busy(s: &Session, config: &Config, table: &Table, pid: u32) -> Option<Str
     }
 }
 
+/// Why a session has to wait. That is no failed start: nothing is wrong with the session itself.
+pub struct Hold {
+    /// `its model server`
+    pub what: &'static str,
+    pub why: String,
+}
+
+/// Asks for the things that a session needs and that come and go.
+pub fn held(s: &Session) -> Option<Hold> {
+    let hold = |what, why| Some(Hold { what, why });
+    if s.repo.is_some() && !s.dir.is_dir() {
+        return hold("its folder", format!("{} is not there. `roost setup {}` makes it", s.dir.display(), s.name));
+    }
+    if s.needs.is_none() && s.server.is_none() {
+        return None;
+    }
+    // A fault in the settings is no reason to wait; the start reports it.
+    let env = env::Env::of(s).ok()?;
+    if let Some(command) = &s.needs {
+        let all: Vec<(&str, &str)> = env.all.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        // Not what it wrote: that can hold an address or a key.
+        let why = match shell(command, s.dir.is_dir().then_some(s.dir.as_path()), &all, COMMAND) {
+            Ok(d) if d.ok() => None,
+            Ok(d) => Some(d.code.map_or("it was ended by a signal".into(), |c| format!("it says no (exit code {c})"))),
+            Err(_) => Some(format!("it did not run, or gave no answer in {} s", COMMAND.as_secs())),
+        };
+        if let Some(why) = why {
+            return hold("its `needs` command", why);
+        }
+    }
+    let question = server::question(s, &env).ok()??;
+    server::ask(&question).err().and_then(|why| hold("its model server", why))
+}
+
 /// What is missing for a start of this session.
 pub fn check(s: &Session) -> Result<(), String> {
     if !s.dir.is_dir() {
-        return Err(format!("there is no folder {}", s.dir.display()));
+        let help = if s.repo.is_some() { format!("; `roost setup {}` makes it", s.name) } else { String::new() };
+        return Err(format!("there is no folder {}{help}", s.dir.display()));
     }
+    let env = env::Env::of(s)?;
+    server::question(s, &env)?;
+    s.temp.as_deref().map_or(Ok(()), env::temp_can_be)?;
     let first = s.command.first().map_or("", String::as_str);
     if which(first, &s.dir).is_none() {
         return Err(format!("there is no program `{first}`"));
@@ -179,12 +217,32 @@ impl<'a> Round<'a> {
                 self.state.log(&format!("{} runs already (process {pid})", s.name));
                 continue;
             }
+            if let Some(h) = self.waits(s) {
+                complain(&format!("{} did not start: {}: {}", s.name, h.what, h.why));
+                good = false;
+                continue;
+            }
             let since = self.state.time(&s.name, Mark::Down).unwrap_or_else(now);
             let b = self.start(s, since, format!("session {}", s.name));
             good &= b.is_some() || self.dry();
             begun.extend(b);
         }
         self.settle(begun) && good
+    }
+
+    /// Does it have to wait? The first round that sees it says so, the others only look again.
+    fn waits(&self, s: &Session) -> Option<Hold> {
+        let (state, name) = (self.state, s.name.as_str());
+        let Some(h) = held(s) else {
+            state.clear(name, Mark::Waits);
+            return None;
+        };
+        let since = state.time(name, Mark::Waits);
+        if since.is_none() {
+            self.tell(&format!("session {name} waits for {}: {}. It starts by itself after that", h.what, h.why));
+        }
+        state.set(name, Mark::Waits, &format!("{} {}: {}", since.unwrap_or_else(now), h.what, h.why));
+        Some(h)
     }
 
     fn step(&self, s: &'a Session) -> Option<Begun<'a>> {
@@ -194,6 +252,7 @@ impl<'a> Round<'a> {
         if let Some(pid) = f.pid(s) {
             state.clear(name, Mark::Down);
             state.clear(name, Mark::Expect);
+            state.clear(name, Mark::Waits);
             if state.get(name, Mark::Off).is_some_and(|t| t.starts_with("auto")) {
                 state.clear(name, Mark::Off);
                 state.log(&format!("{name} runs again, roost looks after it"));
@@ -228,6 +287,10 @@ impl<'a> Round<'a> {
             now()
         });
         if now().saturating_sub(since) < grace {
+            return None;
+        }
+        // Before the starts are counted: waiting is no failed start.
+        if self.waits(s).is_some() {
             return None;
         }
         let starts = state.starts(name);
@@ -327,6 +390,9 @@ impl<'a> Round<'a> {
             coor::load_check_off(home)?;
         }
         self.state.clear(&s.name, Mark::Pid);
+        if s.needs.is_some() || s.server.is_some() {
+            self.state.set(&s.name, Mark::Asked, &now().to_string());
+        }
         // The owner may have left half a command there.
         self.tmux.press(&pane, &["C-e", "C-u"])?;
         self.tmux.write(&pane, &format!(" clear; {} {}", self.runner, quote(&s.name)))?;
@@ -438,7 +504,9 @@ impl<'a> Round<'a> {
             self.tell(&format!("restart of {name}: {why}"));
             None
         };
-        if let Some(why) = busy(s, self.config, &f.table, pid) {
+        // It would end now and could not start again.
+        let away = || held(s).map(|h| format!("{}: {}", h.what, h.why));
+        if let Some(why) = busy(s, self.config, &f.table, pid).or_else(away) {
             let want = state.get(name, Mark::Want).unwrap_or_default();
             if !want.ends_with("waits") {
                 state.set(name, Mark::Want, &format!("{want} waits"));

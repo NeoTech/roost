@@ -80,6 +80,8 @@ where a shell waits.
 |---|---|
 | `roost init [--print]` | writes the settings from the sessions that run in tmux now; never over a file that exists. `--print` only shows them |
 | `roost up [NAME...]` | starts the sessions that do not run, now, without the limits. Without a name: all that are not off |
+| `roost run NAME [--dry-run]` | starts one session here, in this terminal, with the same settings as an automatic start (only the `wake` text is not typed). `--dry-run` shows folder, command and variables |
+| `roost setup NAME...` or `all` | makes the working folders that are not there, from their `repo` |
 | `roost status [--json]` | what runs, in which pane, what is off, what waits, the last events |
 | `roost restart NAME...` | asks for a restart with the same conversation; one of the next rounds does it |
 | `roost off NAME...` or `all` | leaves it alone; it does not end the session |
@@ -91,8 +93,8 @@ where a shell waits.
 | `roost uninstall [--dry-run]` | removes the timer; the sessions run on |
 | `roost doctor` | what is there and what is missing; exit code 1 if a session could not start |
 
-`--dry-run` also works with `up`. It changes nothing: no file, no key, no message. It
-does run your `busy` and `pause_while` commands, so these must only look.
+`--dry-run` also works with `up`, `run` and `setup`. It changes nothing: no file, no key, no message. It
+does run your `busy`, `needs` and `pause_while` commands, so these must only look.
 `--config FILE` and `--state FOLDER` name other places than
 `~/.config/roost/config.toml` and `~/.local/state/roost`.
 
@@ -100,7 +102,7 @@ The events are in `~/.local/state/roost/events.log`.
 
 ## Settings
 
-[examples/config.toml](examples/config.toml) is a full example. roost reads the
+[examples/config.toml](examples/config.toml) is an example. roost reads the
 file in each round. A fault stops the round, and the message names the line.
 
     [[session]]
@@ -114,7 +116,7 @@ file in each round. A fault stops the round, and the message names the line.
 | Name | Default | Meaning |
 |---|---|---|
 | `name` | needed | letters, digits, `-`, `_`, `.` |
-| `dir` | needed | the working folder; `~/` is your home folder |
+| `dir` | needed | the working folder; `~/` is your home folder. It can come from the profile, like `command` |
 | `command` | needed | the start command, without the arguments for a conversation. It is no shell line: quotes work, variables and pipes do not |
 | `kind` | `"agent"` | `"program"` for something without conversations, such as a monitor. It comes back always |
 | `tool` | from `command`, else `"claude"` | which agent it is: `claude`, `codex`, or one that you describe |
@@ -132,6 +134,66 @@ file in each round. A fault stops the round, and the message names the line.
 
 Two sessions with the same `dir` and the same agent need a `home` each, or roost has
 to start them. If you start them by hand, it can tell them apart only by their panes.
+
+More fields are in the next section: `profile`, `model`, `temp`, `env_file`, `server`, `needs`,
+`remote_control`, `repo`, `branch`, `checkout`, `setup`.
+
+### Kinds of agents
+
+A profile is a kind of agent. A session takes it by its name, and what the session says itself wins.
+[examples/kinds.toml](examples/kinds.toml) has claude with a login, claude with a local model
+server, codex, and a coordinator.
+
+    temp = "~/.cache/roost/{name}"
+    repo = "https://git.example/team/project.git"
+
+    [profile.local]
+    model = "my-model"
+    dir = "~/src/project-{n}"
+    command = "claude -n {name} --model {model}"
+    env_file = "~/.config/roost/local-model.env"
+    server = {}
+    env = { ANTHROPIC_MODEL = "{model}", ANTHROPIC_DEFAULT_HAIKU_MODEL = "{model}" }
+
+    [[session]]
+    name = "worker-3"
+    profile = "local"
+
+**Profiles** hold every field of a session except `name`, `position` and `profile`. `extends =
+"OTHER"` builds one on another. The variables of `env` are merged, name by name.
+
+**Words in braces:** `{name}`, `{n}` (the number at the end of the name), `{dir}`, `{dir_name}` (its
+last part) and `{model}`. `dir` itself can use only `{name}`, `{n}` and `{model}`. In a shell command,
+put them in quotes if a path can hold a space.
+
+| Name | Default | Meaning |
+|---|---|---|
+| `temp` | none | a folder for temporary files, made with mode 0700. Sets `TMPDIR`, `TMP`, `TEMP`, and for claude `CLAUDE_CODE_TMPDIR` |
+| `env_file` | none | a file with lines `NAME=value`, for keys. It must be yours, with mode 0600. `env` wins over it. Its values appear in no message and on no command line |
+| `model` | none | the text for `{model}` |
+| `server` | none | the session starts only while this server is there and has the model: `{ url = "http://localhost:8000", model = "my-model" }`. Without `url` it is `ANTHROPIC_BASE_URL` of the session, without `model` the `model` above. roost asks `/v1/models`, only with http |
+| `needs` | none | a shell command in `dir`, with the variables of the session; the session starts only when its exit code is 0. For everything that `server` cannot do |
+| `remote_control` | `false` | adds `--remote-control NAME` to claude. It needs a login at claude.ai, so roost leaves it out with a key or a different server; `roost doctor` says so |
+
+While a session waits for `server` or `needs`, roost says it once, counts no start, and starts it when it can. In
+`needs`, do not put a key on a command line, where `ps` shows it. curl can read it:
+`printf 'Authorization: Bearer %s' "$KEY" | curl -sf -H @- https://…`
+
+**Working folders.** `roost setup all` makes each `dir` that is not there. It never changes one that is.
+
+| Name | Default | Meaning |
+|---|---|---|
+| `repo` | none | a URL or a full path. Without a login in it: git asks its own helper |
+| `branch` | that of the `repo` | the branch of the clone |
+| `checkout` | `"clone"` | `"worktree"`: a worktree of the clone at `repo`, on an own branch with the name of the session |
+| `setup` | none | a shell command that runs once in the new folder, before the folder gets its name. `$ROOST_DIR` is its later path |
+
+These four and `temp` can stand at the top of the file, in a profile, or in a session; the nearest one
+wins, and `""` means none. A `repo` at the top is not for a `kind = "program"`. A round never makes a
+folder; it says once that it is missing.
+
+With coor, each session also needs a login of its own. roost does not make it: ask the admin of your broker,
+and put the login into the `home` of the session. `roost doctor` shows where one is missing.
 
 ### For all sessions
 
@@ -212,6 +274,7 @@ which it finds.
 - A restart types Escape first, so it interrupts what the agent does at that
   moment. Use `busy` if that matters.
 - What an agent did in the background is lost when it ends.
+- Everything that runs as you, and root, can read the variables of a session, also those of an `env_file`.
 
 ## Tests
 

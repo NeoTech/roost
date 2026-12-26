@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::round::Round;
 use crate::state::Mark;
-use crate::util::{ago, now, say};
+use crate::util::{ago, clock, now, say};
 
 pub fn show(round: &Round, as_json: bool) {
     let state = round.state;
@@ -22,15 +22,22 @@ pub fn show(round: &Round, as_json: bool) {
         let want = state.get(n, Mark::Want);
         let starts = state.starts(n).len();
         let id = state.get(n, Mark::Conversation);
+        let waits = state.get(n, Mark::Waits).filter(|_| pid.is_none() && off.is_none());
+        let waits = waits.as_deref().and_then(|t| t.split_once(' ')).and_then(|(t, why)| Some((t.parse::<u64>().ok()?, why)));
         list.push(json!({
             "name": n, "runs": pid.is_some(), "pid": pid, "pane": pane, "down_since": down,
             "off": off, "restart_waits": want.is_some(), "starts_last_hour": starts, "conversation": id,
+            "waits_since": waits.map(|w| w.0), "waits_for": waits.map(|w| w.1),
         }));
         let mut text = match (pid, down) {
             (Some(p), _) => format!("runs (process {p})"),
             (None, Some(t)) => format!("DOWN for {}", ago(now().saturating_sub(t))),
             (None, None) => "DOWN".into(),
         };
+        if let Some((since, why)) = waits {
+            let (what, why) = why.split_once(": ").unwrap_or((why, ""));
+            text += &format!(", waits for {what} since {} ({why})", clock(since));
+        }
         if let Some(p) = pane {
             text += &format!(", pane {p}");
         }

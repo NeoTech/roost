@@ -6,8 +6,10 @@ use std::time::Duration;
 
 use crate::agent::wrap_home;
 use crate::config::{Config, Session};
+use crate::env::{self, Env};
+use crate::folder;
 use crate::procs::Table;
-use crate::round::{check, Round};
+use crate::round::{check, held, Round};
 use crate::tmux::Pane;
 use crate::util::{ago, now, quote, run, say, which};
 
@@ -187,6 +189,9 @@ pub fn doctor(round: &Round) -> bool {
         }
         None => line(false, false, "no round has run yet".into()),
     }
+    if sessions.iter().any(|s| s.repo.is_some()) && found("git").is_none() {
+        line(false, false, "git is not installed; `roost setup` needs it".into());
+    }
     if sessions.is_empty() {
         line(false, true, "the settings name no session".into());
     }
@@ -203,6 +208,37 @@ pub fn doctor(round: &Round) -> bool {
             Ok(()) => line(true, true, format!("{}: can start, {place}", s.name)),
             Err(e) => line(false, true, format!("{}: cannot start: {e}; {place}", s.name)),
         }
+        if s.dir.is_dir() {
+            if let Some(h) = held(s) {
+                line(false, false, format!("{}: would wait now for {}: {}", s.name, h.what, h.why));
+            }
+            if let Some(repo) = &s.repo {
+                if found("git").is_some() && !folder::comes_from(&s.dir, repo) {
+                    line(
+                        false,
+                        false,
+                        format!("{}: {} does not come from {}; roost leaves it as it is", s.name, s.dir.display(), repo.from),
+                    );
+                }
+            }
+        }
+        if let Some(repo) = s.repo.as_ref().filter(|r| !r.base) {
+            line(true, false, format!("{}: its repo is {}", s.name, repo.from));
+        }
+        if let Some(t) = s.temp.as_ref().filter(|t| env::others_see(t)) {
+            line(false, false, format!("{}: others can look into its temp {}; `chmod 700` changes that", s.name, t.display()));
+        }
+    }
+    let mut without: Vec<(&str, Vec<&str>)> = Vec::new();
+    for s in sessions.iter().filter(|s| s.remote_control) {
+        let Some(why) = Env::of(s).ok().and_then(|e| env::no_remote_control(s, &e)) else { continue };
+        match without.iter_mut().find(|(w, _)| *w == why) {
+            Some((_, names)) => names.push(&s.name),
+            None => without.push((why, vec![&s.name])),
+        }
+    }
+    for (why, names) in without {
+        line(false, false, format!("no remote control for {}: {why}", names.join(", ")));
     }
     good
 }

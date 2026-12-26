@@ -32,6 +32,10 @@ pub enum Mark {
     Pid,
     /// It should run, also when its screen shows a normal end: roost itself ended it, or `on`.
     Expect,
+    /// `<time> <for what>: <why>`: it cannot start yet, for example without its model server.
+    Waits,
+    /// The time when a round asked for all that the session needs, just before it starts it.
+    Asked,
 }
 
 impl Mark {
@@ -45,6 +49,8 @@ impl Mark {
             Mark::Conversation => "conversation",
             Mark::Pid => "pid",
             Mark::Expect => "expect",
+            Mark::Waits => "waits",
+            Mark::Asked => "asked",
         }
     }
 }

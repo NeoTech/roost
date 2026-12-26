@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.0
+
+Settings of 0.1 stay valid and mean the same, with one exception: the words in braces below are now
+replaced in more fields than `wake`.
+
+- `[profile.NAME]`: a kind of agent, for many sessions; `extends` builds one on another.
+- `{name}`, `{n}`, `{dir}`, `{dir_name}` and `{model}` in the settings of a session.
+- `temp`: an own folder for temporary files of each session, with mode 0700.
+- `env_file`: variables from a file that only you can read. They appear in no message.
+- `needs` and `server`: a session waits for something, for example its model server. That is no
+  failed start.
+- `remote_control` for claude with a login at claude.ai.
+- `repo`, `branch`, `checkout`, `setup` and the command `roost setup`: makes the working folders.
+- `roost run NAME` stands in the help, has `--dry-run`, and turns the load check off as a round does.
+- `roost doctor` checks all this. [examples/kinds.toml](examples/kinds.toml) shows it.
+
 ## 0.1.0
 
 The first version, for Linux.

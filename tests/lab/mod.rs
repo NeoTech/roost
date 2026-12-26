@@ -83,8 +83,7 @@ impl Lab {
             fs::create_dir_all(lab.dir.join(d)).unwrap();
         }
         for tool in ["bash", "sh", "tmux", "clear", "df", "sleep", "cat", "mkdir", "mkfifo", "true", "false", "test"] {
-            let real = ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(tool)).find(|p| p.exists());
-            symlink(real.unwrap_or_else(|| panic!("the tests need {tool}")), lab.dir.join("bin").join(tool)).unwrap();
+            lab.link(tool);
         }
         for (name, text) in [
             ("claude", CLAUDE),
@@ -107,6 +106,12 @@ impl Lab {
         let path = self.dir.join("bin").join(name);
         fs::write(&path, text).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// One more real program, for the tests that need it.
+    pub fn link(&self, tool: &str) {
+        let real = ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(tool)).find(|p| p.exists());
+        symlink(real.unwrap_or_else(|| panic!("the tests need {tool}")), self.dir.join("bin").join(tool)).unwrap();
     }
 
     pub fn without(&self, programs: &[&str]) {

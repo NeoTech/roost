@@ -22,6 +22,7 @@
    - It is off: nothing.
    - It ended in the normal way: turn it off, unless it is `always` or expected to run.
    - It is gone for less than `grace`: write the time down.
+   - Something that it needs is away (folder, `needs`, model server): say it once, and wait.
    - Too many starts: give up, or for `always` wait.
    - Else start it.
 6. Wait for the prompts of all started sessions together, answer known questions, type the
@@ -32,6 +33,39 @@ A start is a line that roost types into the pane: `roost run NAME`. That command
 the session, writes its process number down, and then becomes the agent (`exec`). So there
 is no extra process, and the number stays right.
 
+## Environment and secrets
+
+`roost run` builds the environment and gives it to the program with `exec`: `temp`, then `env_file`,
+then `env`, the later one wins. What is typed into the pane is only `roost run NAME`. So no value
+stands on a command line, in the history of a shell or in the environment of tmux. The environment of a
+process can be read only by its user and by root (`/proc/PID/environ`, `ps e`). The type that holds
+the values has no `Debug`, and messages about an `env_file` name the line and never its text. The output of a
+`needs` command is not shown, because it can hold an address or a key.
+
+`env_file` is refused when its mode is wider than 0600 or when it belongs to somebody else. The mode is read
+from the open file, so it cannot be changed in between.
+
+## Waiting is no failure
+
+A model server that is away says nothing about the session. So a round asks before it counts a
+start. It writes one event, keeps the time in the mark `waits`, and asks again in each round. A restart
+waits too: a session that runs is better than one that cannot start again. The built-in question is
+plain HTTP with the standard library; a crate for TLS would be a large dependency for one question. For https there is
+`needs`. The key goes along only when the address is that of the agent itself.
+
+## Models
+
+There is no setting that sets the model variables of claude by itself. Their list changes with the
+versions of claude, and a list in the code would be wrong one day without a word. With `{model}` the
+list stands in the settings, where the user sees it, and a different model is still one line.
+
+## Folders
+
+Only `roost setup` makes a folder, never a round: behind a disk that is not mounted the folder is missing
+too, and a big clone does not fit into a round. The clone gets a temporary name, then the `setup` command
+runs in it, then it gets its name. So a folder with the right name is complete. What exists is
+never changed. The default is a full clone: two agents then share no index, no branch and no lock.
+
 ## Which process is a session?
 
 In this order: the process that the last start wrote down (number and start time, so a new
@@ -41,7 +75,7 @@ with its folder as the working folder, in a pane of the tmux server.
 ## State
 
 `~/.local/state/roost`, one file for one fact: `sessions/NAME/` with `off`, `want`, `starts`,
-`down`, `pane`, `conversation`, `pid` and `expect`; and `layout.toml`, `last`, `all-off`,
+`down`, `pane`, `conversation`, `pid`, `expect`, `waits` and `asked`; and `layout.toml`, `last`, `all-off`,
 `events.log`. So `off`, `on` and `restart` only write a file and never wait for a round. In a
 dry run the same code runs, but the facts stay in memory. `roost watch --dry-run` can
 therefore run beside another keeper to compare the two.
