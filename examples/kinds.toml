@@ -1,0 +1,82 @@
+# Different kinds of agents in one file: each kind is a profile, each session is a few lines.
+# See "Kinds of agents" in the README. `roost setup all` makes the folders.
+
+tmux_session = "main"
+order = ["coordinator"]
+temp = "~/.cache/roost/{name}"                     # an own folder for each session, only for you
+repo = "https://git.example/team/project.git"      # the base repository: all clones come from it
+
+# What all workers have in common. {n} is the number at the end of the name.
+[profile.worker]
+dir = "~/src/project-{n}"
+window = "workers"
+home = "~/.coor-{name}"                            # only with coor; you make its login yourself
+busy = "test -e .roost-busy"
+wake = "You were started again; you had stopped at about {since}. Read PLAN.md and go on."
+
+# claude with your login at claude.ai.
+[profile.claude-login]
+extends = "worker"
+command = "claude -n {name}"
+remote_control = true
+
+# claude with a model server of your own. A different model is one changed line.
+[profile.claude-local]
+extends = "worker"
+model = "my-model"
+command = "claude -n {name} --model {model}"
+env_file = "~/.config/roost/local-model.env"       # ANTHROPIC_BASE_URL=... and ANTHROPIC_AUTH_TOKEN=...; chmod 600
+server = {}                                        # start only while the server is there and has the model
+
+[profile.claude-local.env]
+ANTHROPIC_MODEL = "{model}"
+ANTHROPIC_DEFAULT_OPUS_MODEL = "{model}"
+ANTHROPIC_DEFAULT_SONNET_MODEL = "{model}"
+ANTHROPIC_DEFAULT_HAIKU_MODEL = "{model}"
+ANTHROPIC_DEFAULT_FABLE_MODEL = "{model}"
+CLAUDE_CODE_SUBAGENT_MODEL = "{model}"
+CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+CLAUDE_CODE_MAX_OUTPUT_TOKENS = "16000"            # what your model can do
+
+[profile.codex]
+extends = "worker"
+command = "codex"
+
+# It leads the others: it comes back always, and the load check of coor never holds it up.
+[profile.coordinator]
+command = "claude -n {name}"
+home = "~/.coor-{name}"
+window = "lead"
+always = true
+load_check = false
+wake = "You were started again; you had stopped at about {since}. Read your notes and go on."
+
+[[session]]
+name = "coordinator"
+profile = "coordinator"
+dir = "~/src/project-lead"
+
+[[session]]
+name = "worker-1"
+profile = "claude-login"
+
+[[session]]
+name = "worker-2"
+profile = "claude-local"
+
+[[session]]
+name = "worker-3"
+profile = "claude-local"
+model = "my-other-model"
+
+[[session]]
+name = "worker-4"
+profile = "codex"
+
+# No agent: it gets no folder from the base repository.
+[[session]]
+name = "monitor"
+kind = "program"
+dir = "~"
+command = "top"
+window = "lead"

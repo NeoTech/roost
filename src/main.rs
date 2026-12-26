@@ -7,6 +7,10 @@ mod config;
 #[cfg(target_os = "linux")]
 mod coor;
 #[cfg(target_os = "linux")]
+mod env;
+#[cfg(target_os = "linux")]
+mod folder;
+#[cfg(target_os = "linux")]
 mod layout;
 #[cfg(target_os = "linux")]
 mod procs;
@@ -14,6 +18,8 @@ mod procs;
 mod round;
 #[cfg(target_os = "linux")]
 mod run;
+#[cfg(target_os = "linux")]
+mod server;
 #[cfg(target_os = "linux")]
 mod setup;
 #[cfg(target_os = "linux")]
@@ -55,13 +61,15 @@ mod cli {
     use crate::state::{Mark, State};
     use crate::tmux::Tmux;
     use crate::util::{complain, now, quote, say, stamp};
-    use crate::{run, setup, status};
+    use crate::{folder, run, setup, status};
 
     const HELP: &str = "\
 Keeps agent sessions alive in their tmux panes.
 
   roost init [--print]          write settings from the sessions that run now
   roost up [NAME...]            start the sessions that do not run
+  roost run NAME                start one session here, in this terminal
+  roost setup NAME... | all     make the working folders that are not there
   roost status [--json]         what runs, what is off, the last events
   roost restart NAME...         restart when it is not busy, same conversation
   roost off NAME... | all       leave it alone
@@ -78,7 +86,7 @@ Keeps agent sessions alive in their tmux panes.
   --state FOLDER  another place than ~/.local/state/roost
   --version, --help
 
-`--dry-run` also works with `up`. It changes nothing.
+`--dry-run` also works with `up`, `run` and `setup`. It changes nothing.
 ";
 
     #[derive(Default)]
@@ -104,6 +112,7 @@ Keeps agent sessions alive in their tmux panes.
                 "--dry-run" | "--dry" => o.dry = true,
                 "--json" => o.json = true,
                 "--print" => o.print = true,
+                "--all" => o.words.push("all".into()),
                 "--every" => o.every = Some(crate::config::Span::try_from(value()?)?.0.max(Duration::from_secs(1))),
                 "--config" => o.config = Some(path(value()?)?),
                 "--state" => o.state = Some(path(value()?)?),
@@ -169,11 +178,11 @@ Keeps agent sessions alive in their tmux panes.
             say(HELP.trim_end());
             return Ok(o.help);
         };
-        let takes_names = matches!(command.as_str(), "up" | "restart" | "off" | "on" | "run");
+        let takes_names = matches!(command.as_str(), "up" | "restart" | "off" | "on" | "run" | "setup");
         if let Some(n) = names.first().filter(|_| !takes_names) {
             return Err(format!("`roost {command}` takes no name, but there is `{n}`"));
         }
-        if o.dry && !matches!(command.as_str(), "up" | "tick" | "watch" | "install" | "uninstall") {
+        if o.dry && !matches!(command.as_str(), "up" | "run" | "setup" | "tick" | "watch" | "install" | "uninstall") {
             return Err(format!("`roost {command}` has no --dry-run"));
         }
         let place = Place::new(&o)?;
@@ -198,7 +207,27 @@ Keeps agent sessions alive in their tmux panes.
             "tick" => tick(&round),
             "run" => {
                 let [name] = names else { return Err("run needs one name".into()) };
-                Err(format!("cannot start: {}", run::become_session(&round, config.session(name)?)))
+                let s = config.session(name)?;
+                if o.dry {
+                    return run::show(&round, s).map(|()| true).map_err(|e| format!("cannot start: {e}"));
+                }
+                Err(format!("cannot start: {}", run::become_session(&round, s)))
+            }
+            "setup" => {
+                let all = names.iter().any(|n| n == "all");
+                // `all` means those that have a repository.
+                let sessions = if all { config.sessions.iter().filter(|s| s.repo.is_some()).collect() } else { named(&config, names)? };
+                if sessions.is_empty() {
+                    return Err("no session has a `repo`".into());
+                }
+                let mut good = true;
+                for s in sessions {
+                    if let Err(e) = folder::setup(s, &state, &place.home) {
+                        complain(&format!("{}: {e}", s.name));
+                        good = false;
+                    }
+                }
+                Ok(good)
             }
             "up" => {
                 let sessions = if names.is_empty() {
@@ -240,6 +269,7 @@ Keeps agent sessions alive in their tmux panes.
                 for s in named(&config, names)? {
                     state.set(&s.name, Mark::Off, &format!("by hand, {}", stamp(now())));
                     state.clear(&s.name, Mark::Want);
+                    state.clear(&s.name, Mark::Waits);
                     say(&format!("{}: left alone", s.name));
                 }
                 Ok(true)
