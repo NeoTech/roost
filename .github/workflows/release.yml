@@ -1,11 +1,11 @@
 # A tag vX.Y.Z on main builds the programs, tries each one, and makes the release on GitHub.
-# In a pull request the same builds run, and nothing is published.
+# Started by hand ("Run workflow") it only builds and tests: for a change that is about one system.
 name: release
 
 on:
   push:
     tags: ["v*.*.*"]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
