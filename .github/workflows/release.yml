@@ -1,0 +1,88 @@
+# A tag vX.Y.Z on main builds the programs, tries each one, and makes the release on GitHub.
+# In a pull request the same builds run, and nothing is published.
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # musl: one file that needs no library, so it runs on each Linux.
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, name: linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: linux-arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+      FILE: roost-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The tag, the version and main belong together
+        if: github.event_name == 'push'
+        run: |
+          grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+      # The tests need tmux.
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add "$TARGET"
+      - run: cargo test --locked --release --target "$TARGET"
+      - run: cargo build --locked --release --target "$TARGET"
+      - name: Try the program that goes out
+        run: |
+          mkdir release
+          cp "target/$TARGET/release/roost" "release/$FILE"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          "release/$FILE" --version > version.txt
+          cat version.txt
+          grep -qx "roost $version" version.txt
+          "release/$FILE" --help
+      - name: It needs no library
+        run: file "release/$FILE" | grep -E 'static(ally|-pie) linked'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.name }}
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: release
+          merge-multiple: true
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          awk -v v="## ${TAG#v}" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+          cd release
+          [ "$(ls | wc -l)" = 2 ]
+          sha256sum roost-* | tee SHA256SUMS
+          gh release create "$TAG" --verify-tag --title "roost ${TAG#v}" --notes-file ../notes.md ./*

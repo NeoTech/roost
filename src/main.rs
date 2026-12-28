@@ -29,6 +29,8 @@ mod status;
 #[cfg(target_os = "linux")]
 mod tmux;
 #[cfg(target_os = "linux")]
+mod update;
+#[cfg(target_os = "linux")]
 mod util;
 
 #[cfg(not(target_os = "linux"))]
@@ -61,7 +63,7 @@ mod cli {
     use crate::state::{Mark, State};
     use crate::tmux::Tmux;
     use crate::util::{complain, now, quote, say, stamp};
-    use crate::{folder, run, setup, status};
+    use crate::{folder, run, setup, status, update};
 
     const HELP: &str = "\
 Keeps agent sessions alive in their tmux panes.
@@ -81,6 +83,7 @@ Keeps agent sessions alive in their tmux panes.
   roost install [--dry-run]     one round each minute, with a systemd user timer
   roost uninstall [--dry-run]   remove that timer
   roost doctor                  what is there, and what is missing
+  roost self-update [--check]   install the newest release; --check only looks for one
 
   --config FILE   other settings than ~/.config/roost/config.toml
   --state FOLDER  another place than ~/.local/state/roost
@@ -95,6 +98,7 @@ Keeps agent sessions alive in their tmux panes.
         dry: bool,
         json: bool,
         print: bool,
+        check: bool,
         every: Option<Duration>,
         config: Option<PathBuf>,
         state: Option<PathBuf>,
@@ -112,6 +116,7 @@ Keeps agent sessions alive in their tmux panes.
                 "--dry-run" | "--dry" => o.dry = true,
                 "--json" => o.json = true,
                 "--print" => o.print = true,
+                "--check" => o.check = true,
                 "--all" => o.words.push("all".into()),
                 "--every" => o.every = Some(crate::config::Span::try_from(value()?)?.0.max(Duration::from_secs(1))),
                 "--config" => o.config = Some(path(value()?)?),
@@ -184,6 +189,13 @@ Keeps agent sessions alive in their tmux panes.
         }
         if o.dry && !matches!(command.as_str(), "up" | "run" | "setup" | "tick" | "watch" | "install" | "uninstall") {
             return Err(format!("`roost {command}` has no --dry-run"));
+        }
+        if o.check && command != "self-update" {
+            return Err(format!("`roost {command}` has no --check"));
+        }
+        if command == "self-update" {
+            say(&update::update(o.check)?);
+            return Ok(true);
         }
         let place = Place::new(&o)?;
         let state = State::new(place.state.clone(), o.dry);

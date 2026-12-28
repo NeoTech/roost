@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Programs to download for Linux (x86-64 and ARM), and `roost self-update`, which installs the newest
+  one. `--check` only looks for it.
+
 ## 0.2.0
 
 Settings of 0.1 stay valid and mean the same, with one exception: the words in braces below are now

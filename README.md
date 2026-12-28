@@ -17,7 +17,20 @@ runs on **Linux only**.
 
 ## Install
 
-You need Linux, tmux and Rust 1.89 or later.
+You need Linux and tmux. Take the program from the
+[releases](https://github.com/NeoTech/roost/releases):
+
+    curl -fLo ~/.local/bin/roost https://github.com/NeoTech/roost/releases/latest/download/roost-linux-x86_64
+    chmod +x ~/.local/bin/roost
+
+For ARM the file is `roost-linux-arm64`. `SHA256SUMS` has the checksums.
+
+Later, `roost self-update` installs the newest release in the same place, and
+`roost self-update --check` only looks for one. It needs `curl`. It compares the
+checksum and starts the new program once before it replaces the old one. The sessions
+run on, and the timer uses the new program at its next round.
+
+Or build it, with Rust 1.89 or later:
 
     cargo install --git https://github.com/NeoTech/roost
 
@@ -92,6 +105,7 @@ where a shell waits.
 | `roost install [--dry-run]` | the systemd user timer: one round each minute |
 | `roost uninstall [--dry-run]` | removes the timer; the sessions run on |
 | `roost doctor` | what is there and what is missing; exit code 1 if a session could not start |
+| `roost self-update [--check]` | installs the newest release; `--check` only looks for one |
 
 `--dry-run` also works with `up`, `run` and `setup`. It changes nothing: no file, no key, no message. It
 does run your `busy`, `needs` and `pause_while` commands, so these must only look.

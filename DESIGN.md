@@ -8,7 +8,7 @@
 - Every partner program is optional and looked for at run time.
 - Never end a process of the user. Never type where it is not clear who reads.
 - When something is not sure, do less, and say so.
-- Few dependencies: `serde`, `serde_json` (the session files of claude, `status --json`) and
+- Few dependencies: `serde`, `serde_json` (the session files of claude, `status --json`), `sha2` (the checksum in `self-update`) and
   `toml`. tmux is used by its command line. No `unsafe`.
 
 ## One round
