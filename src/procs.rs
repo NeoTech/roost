@@ -172,6 +172,25 @@ pub fn shell_starts(table: &Table, pane_pid: u32) -> bool {
     table.all.values().any(|p| p.group == pane_pid && p.pid != pane_pid)
 }
 
+/// The process in front of the terminal of a pane: the leader of that group, or its oldest one.
+pub fn in_front(table: &Table, pane_pid: u32) -> Option<&Proc> {
+    let group = u32::try_from(table.get(pane_pid)?.front).ok()?;
+    table.get(group).or_else(|| table.all.values().filter(|p| p.group == group).min_by_key(|p| p.started))
+}
+
+/// Is this process a shell?
+pub fn is_shell(p: &Proc) -> bool {
+    let program = p.args.first().map_or(p.name.as_str(), String::as_str);
+    SHELLS.contains(&program.rsplit('/').next().unwrap_or(program).trim_start_matches('-'))
+}
+
+/// One variable of the environment with which a process started.
+pub fn variable(pid: u32, name: &str) -> Option<String> {
+    let all = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let value = all.split(|b| *b == 0).find_map(|v| v.strip_prefix(name.as_bytes())?.strip_prefix(b"="))?;
+    Some(String::from_utf8_lossy(value).into_owned())
+}
+
 /// MiB of memory that programs can still get.
 pub fn memory_free() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;

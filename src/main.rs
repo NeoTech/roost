@@ -13,6 +13,8 @@ mod folder;
 #[cfg(target_os = "linux")]
 mod layout;
 #[cfg(target_os = "linux")]
+mod panes;
+#[cfg(target_os = "linux")]
 mod procs;
 #[cfg(target_os = "linux")]
 mod round;

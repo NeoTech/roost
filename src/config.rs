@@ -153,6 +153,7 @@ struct RawFile {
     checkout: Option<Checkout>,
     setup: Option<String>,
     limits: Limits,
+    panes: RawPanes,
     tool: BTreeMap<String, RawTool>,
     profile: BTreeMap<String, RawProfile>,
     session: Vec<Spanned<RawSession>>,
@@ -179,11 +180,28 @@ impl Default for RawFile {
             checkout: None,
             setup: None,
             limits: Limits::default(),
+            panes: RawPanes::default(),
             tool: BTreeMap::new(),
             profile: BTreeMap::new(),
             session: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct RawPanes {
+    keep: bool,
+    restart: Vec<Spanned<String>>,
+}
+
+/// The panes of the tmux session that are no sessions.
+#[derive(Debug, Clone, Default)]
+pub struct Panes {
+    /// Remember them, and bring them back after the tmux server is gone.
+    pub keep: bool,
+    /// The only command lines that are started again: each is a program and its arguments.
+    pub restart: Vec<Vec<String>>,
 }
 
 /// Problems of the machine that roost reports. It does nothing about them.
@@ -515,6 +533,7 @@ pub struct Config {
     pub notify: Option<String>,
     pub pause_while: Option<String>,
     pub limits: Limits,
+    pub panes: Panes,
     /// In the order of start.
     pub sessions: Vec<Session>,
 }
@@ -749,6 +768,16 @@ impl Config {
             place.entry(o.get_ref().clone()).or_insert(i);
         }
         sessions.sort_by_key(|s| place.get(&s.name).copied().unwrap_or(usize::MAX));
+        let mut restart = Vec::new();
+        for entry in &raw.panes.restart {
+            // Not the text in the message: a command line can hold a password.
+            let words = split_words(entry.get_ref()).map_err(|e| message(entry.span(), e))?;
+            let program = words.first().map_or("", String::as_str);
+            if program.is_empty() || program.contains('/') || words.iter().any(|w| w.chars().any(char::is_control)) {
+                return fault(entry.span(), "an entry of `restart` is the name of a program, without a path, and its arguments".into());
+            }
+            restart.push(words);
+        }
         Ok(Config {
             grace: raw.grace.0,
             starts_per_hour: raw.starts_per_hour.max(1) as usize,
@@ -762,6 +791,7 @@ impl Config {
             notify: raw.notify,
             pause_while: raw.pause_while,
             limits: raw.limits,
+            panes: Panes { keep: raw.panes.keep, restart },
             sessions,
         })
     }
@@ -817,6 +847,19 @@ mod tests {
         for (text, line, what) in cases {
             let e = parse(&text).err().unwrap_or_else(|| panic!("no fault in: {text}"));
             assert!(e.starts_with(line) && e.contains(what), "{text}\n=> {e}");
+        }
+    }
+
+    #[test]
+    fn panes_are_off_and_their_list_holds_names_and_arguments() {
+        let c = parse("").unwrap();
+        assert!(!c.panes.keep && c.panes.restart.is_empty());
+        let c = parse("[panes]\nkeep = true\nrestart = [\"buildq top\", \"watch 'a b'\"]\n").unwrap();
+        assert!(c.panes.keep);
+        assert_eq!(c.panes.restart, [vec!["buildq", "top"], vec!["watch", "a b"]]);
+        for bad in ["''", "\"/usr/bin/top\"", "\"top 'x\"", "\"a\\nb 'c\\nd'\""] {
+            let e = parse(&format!("[panes]\nrestart = [{bad}]\n")).err().unwrap_or_else(|| panic!("no fault in: {bad}"));
+            assert!(e.starts_with("line 2:"), "{bad}: {e}");
         }
     }
 

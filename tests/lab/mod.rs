@@ -51,6 +51,8 @@ exec "$@"
 "#;
 
 const SYSTEMCTL: &str = r#"#!/bin/bash
+# Asked before each picture of the windows; the log is for what changes something.
+[ "$1" = is-system-running ] && { echo running; exit 0; }
 echo "$*" >>"$LAB/systemctl.log"
 "#;
 
@@ -112,6 +114,12 @@ impl Lab {
     pub fn link(&self, tool: &str) {
         let real = ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(tool)).find(|p| p.exists());
         symlink(real.unwrap_or_else(|| panic!("the tests need {tool}")), self.dir.join("bin").join(tool)).unwrap();
+    }
+
+    /// The same under another name.
+    pub fn link_as(&self, tool: &str, name: &str) {
+        let real = ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(tool)).find(|p| p.exists());
+        symlink(real.unwrap_or_else(|| panic!("the tests need {tool}")), self.dir.join("bin").join(name)).unwrap();
     }
 
     pub fn without(&self, programs: &[&str]) {

@@ -212,14 +212,29 @@ pub fn shell(line: &str, dir: Option<&Path>, env: &[(&str, &str)], limit: Durati
 
 /// Writes a file so that a reader sees the old or the new text, never a half one.
 pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+    replace(path, text, None)
+}
+
+/// The same for a file that only its owner may read.
+pub fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    replace(path, text, Some(0o600))
+}
+
+fn replace(path: &Path, text: &str, mode: Option<u32>) -> Result<(), String> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let bad = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     let mut new = path.as_os_str().to_owned();
     new.push(format!(".new{}", std::process::id()));
     let new = Path::new(&new);
-    std::fs::write(new, text).map_err(bad)?;
-    if let Ok(old) = std::fs::metadata(path) {
-        std::fs::set_permissions(new, old.permissions()).map_err(bad)?;
+    let mut open = std::fs::File::options();
+    open.write(true).create(true).truncate(true).mode(mode.unwrap_or(0o666));
+    let mut file = open.open(new).map_err(bad)?;
+    // Before the text is in it: a file that was left there can have another mode.
+    let wanted = mode.map(std::fs::Permissions::from_mode).or_else(|| std::fs::metadata(path).ok().map(|m| m.permissions()));
+    if let Some(wanted) = wanted {
+        file.set_permissions(wanted).map_err(bad)?;
     }
+    file.write_all(text.as_bytes()).map_err(bad)?;
     std::fs::rename(new, path).map_err(|e| {
         let _ = std::fs::remove_file(new);
         bad(e)

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- `[panes]`: with `keep = true`, the windows and panes that are no agents come back too after the
+  tmux server is gone, once, with their folders. `restart` names the command lines that are started
+  again. Off by default; older settings and state files work as before. A tmux session with one
+  waiting shell, made before the first round, gets the windows beside it.
+- The picture of the windows is not written while systemd says that the computer is stopping.
+- `layout.toml` can be read by its owner only.
+- A viewer is no build any more: a build program with `top`, `status`, `--status`, `--help` or
+  `--version` as its first argument is not counted, neither for "busy" nor for `old_build`.
+
 ## 0.3.0
 
 - Programs to download for Linux (x86-64 and ARM), and `roost self-update`, which installs the newest
