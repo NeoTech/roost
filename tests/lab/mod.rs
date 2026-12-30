@@ -79,6 +79,12 @@ impl Lab {
     pub fn new(name: &str) -> Lab {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         let lab = Lab { home: dir.join("home"), dir };
+        // The address of a socket has room for 107 bytes. tmux only says so in a pane that nobody sees.
+        let socket = lab.dir.join("t/tmux-4294967295/roosttest").as_os_str().len();
+        assert!(
+            socket <= 112,
+            "{name}: {socket} bytes, the path of the tmux socket gets too long: a shorter name, or another target folder"
+        );
         lab.end_all(); // what a killed test run may have left
         let _ = fs::remove_dir_all(&lab.dir);
         for d in ["home/.config/roost", "bin", "t"] {
