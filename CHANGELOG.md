@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (not released)
+## 0.4.0
 
 - `[panes]`: with `keep = true`, the windows and panes that are no agents come back too after the
   tmux server is gone, once, with their folders. `restart` names the command lines that are started
