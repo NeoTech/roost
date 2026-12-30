@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+The first release with what stands under 0.4.0: that one was never built, because a test had a path
+for the tmux socket that was one byte too long on the release machine.
+
 ## 0.4.0
 
 - `[panes]`: with `keep = true`, the windows and panes that are no agents come back too after the

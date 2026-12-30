@@ -326,7 +326,7 @@ fn a_stopped_round_beside_the_shell_of_the_user_makes_nothing_twice() {
 
 #[test]
 fn a_session_of_the_user_with_more_is_left_as_it_is() {
-    for (name, program) in [("panes-aside-program", true), ("panes-aside-shells", false)] {
+    for (name, program) in [("panes-more-1", true), ("panes-more-2", false)] {
         let lab = lab(name);
         arrange(&lab);
         lose_server(&lab);
