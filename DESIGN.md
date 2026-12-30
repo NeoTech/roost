@@ -113,6 +113,38 @@ and which session is in which pane. Other panes are saved as empty places, so th
 fits again; roost makes a shell there. While the pane of a session is missing, the old picture
 of its window is kept.
 
+## Kept panes
+
+With `[panes] keep`, the picture of the layout holds all windows of the tmux session and, for each
+pane that is no session, its folder and what ran there. One table with a switch and one list, like
+`[limits]`: named `[[pane]]` entries would make the user write down folders and places that roost
+sees itself, and a second time when a pane moves.
+
+**Which programs.** Only a command line that is exactly in `restart`: the file name of the program
+and all its arguments. roost types the entry of the settings, not what it read from the process. Of
+every other program only the name that the kernel keeps (at most 15 characters) is written down,
+because a command line can hold a password. Variables are not read at all. `layout.toml` has mode
+0600.
+
+**Once.** The picture names its tmux server: the process number and the time when it started
+(`#{pid}:#{start_time}`, the second by the clock), so a server after a restart of the computer has
+another name. While it names the
+server that runs, a round only writes down. When it names another one, and the tmux session is not
+there, its panes are made, and then the picture takes the name of the new server. Until then nothing
+writes over it. A tmux session that is there with other panes was made by somebody else: the picture
+goes into `layout.before.toml`, and nothing is added.
+
+**No pane twice.** The command that makes a pane also sets `ROOST_PANE` in it: the old server, the
+window and the place. So there is no pane without its mark, also when roost is stopped right after,
+and the next round makes only what is missing. A pane of a session that runs counts too. A note on
+the pane (`@roost-typed`) says that its line is typed. After three rounds that failed, roost says
+so, puts the picture aside and goes on. The lock of the round keeps two rounds apart.
+
+**Sessions and panes in one window.** The panes of the sessions are made with the others, as empty
+shells in their folders, and written down as theirs; the round then starts each session in its pane.
+So the layout is set once, for all of them. In normal running, a window that is made again for a
+session gets no empty panes.
+
 ## Tests
 
 `tests/lab` makes a laboratory: an own home folder, an own tmux server in an own socket

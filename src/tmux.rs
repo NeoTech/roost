@@ -9,6 +9,11 @@ use crate::util::{run, which, Done};
 
 const LIMIT: Duration = Duration::from_secs(20);
 
+/// The variable of a pane that roost has made while it brought panes back: which one it is. It
+/// is set by the command that makes the pane, so there is no pane without it, also when roost is
+/// stopped right after. tmux keeps nothing of it after the pane.
+pub const MARK: &str = "ROOST_PANE";
+
 pub struct Tmux {
     socket: Vec<String>,
     /// The name of the tmux session in which roost makes windows.
@@ -39,7 +44,12 @@ pub struct Window {
 /// Variables of the agent that started roost. A new tmux server gives its variables to all
 /// panes; there they would name the wrong session.
 fn foreign(name: &str) -> bool {
-    name.starts_with("CLAUDE") || name.starts_with("COOR_") || name.starts_with("CODEX_") || name == "TMUX" || name == "TMUX_PANE"
+    name.starts_with("CLAUDE")
+        || name.starts_with("COOR_")
+        || name.starts_with("CODEX_")
+        || name == "TMUX"
+        || name == "TMUX_PANE"
+        || name == MARK
 }
 
 impl Tmux {
@@ -72,6 +82,25 @@ impl Tmux {
     /// The process of the server. A pane number counts only for this server.
     pub fn server(&self) -> Option<u32> {
         self.ask(&["list-sessions", "-F", "#{pid}"]).ok()?.lines().next()?.parse().ok()
+    }
+
+    /// Which server this is, also after a restart of the computer: its process and when it
+    /// started. None: there is no server.
+    pub fn identity(&self) -> Option<String> {
+        self.ask(&["list-sessions", "-F", "#{pid}:#{start_time}"]).ok()?.lines().next().map(String::from)
+    }
+
+    pub fn window_of(&self, pane: &str) -> Result<String, String> {
+        self.ask(&["display-message", "-p", "-t", pane, "#{window_id}"])
+    }
+
+    /// A note on a pane, kept by tmux as long as the pane lives.
+    pub fn note(&self, pane: &str, name: &str) -> Option<String> {
+        self.ask(&["show-options", "-p", "-q", "-v", "-t", pane, name]).ok().filter(|v| !v.is_empty())
+    }
+
+    pub fn set_note(&self, pane: &str, name: &str, value: &str) -> Result<(), String> {
+        self.ask(&["set-option", "-p", "-t", pane, name, value]).map(drop)
     }
 
     pub fn has_session(&self) -> bool {
@@ -117,11 +146,18 @@ impl Tmux {
     /// Makes the session with its first window, and the server if there is none. From a systemd
     /// service the server gets its own scope; without it, it would end together with the round.
     /// Gives the first pane, and a warning if there is no own scope.
-    pub fn new_session(&self, window: &str, screen: Screen, dir: &Path) -> Result<(String, Option<String>), String> {
+    pub fn new_session(&self, window: &str, screen: Screen, dir: &Path, mark: Option<&str>) -> Result<(String, Option<String>), String> {
         let (w, h) = (screen.0.to_string(), screen.1.to_string());
         let dir = dir.to_string_lossy();
         let mut args: Vec<&str> = self.socket.iter().map(String::as_str).collect();
         args.extend(["new-session", "-d", "-s", &self.session, "-n", window, "-x", &w, "-y", &h, "-c", &dir]);
+        // tmux gives such a variable to all later panes of the session too. So it is taken from
+        // the session again, in the same command.
+        let variable = mark.map(|m| format!("{MARK}={m}"));
+        let whole = format!("={}", self.session);
+        if let Some(v) = &variable {
+            args.extend(["-e", v, ";", "set-environment", "-t", &whole, "-u", MARK]);
+        }
         let start = |c: &mut Command| {
             let names = std::env::vars_os().map(|(k, _)| k).filter(|k| foreign(&k.to_string_lossy()));
             for k in names {
@@ -145,17 +181,27 @@ impl Tmux {
         Ok((first.to_string(), warning))
     }
 
-    pub fn new_window(&self, name: &str, dir: &Path) -> Result<String, String> {
+    pub fn new_window(&self, name: &str, dir: &Path, mark: Option<&str>) -> Result<String, String> {
         let to = format!("={}:", self.session);
-        self.ask(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", &to, "-n", name, "-c", &dir.to_string_lossy()])
+        let dir = dir.to_string_lossy();
+        let variable = mark.map(|m| format!("{MARK}={m}"));
+        let mut args = vec!["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", &to, "-n", name, "-c", &dir];
+        if let Some(v) = &variable {
+            args.extend(["-e", v]);
+        }
+        self.ask(&args)
     }
 
     /// A new pane after `pane`, or before it. A full window is put in a grid first.
-    pub fn split(&self, pane: &str, before: bool, dir: &Path) -> Result<String, String> {
+    pub fn split(&self, pane: &str, before: bool, dir: &Path, mark: Option<&str>) -> Result<String, String> {
         let dir = dir.to_string_lossy();
         let mut args = vec!["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", pane, "-c", &dir];
         if before {
             args.push("-b");
+        }
+        let variable = mark.map(|m| format!("{MARK}={m}"));
+        if let Some(v) = &variable {
+            args.extend(["-e", v]);
         }
         self.ask(&args).or_else(|_| {
             self.tile(pane)?;

@@ -229,6 +229,15 @@ pub fn doctor(round: &Round) -> bool {
             line(false, false, format!("{}: others can look into its temp {}; `chmod 700` changes that", s.name, t.display()));
         }
     }
+    let kept = &round.config.panes;
+    if kept.keep {
+        line(true, false, format!("kept panes: on, {} command lines are started again", kept.restart.len()));
+        for program in kept.restart.iter().filter_map(|e| e.first()).filter(|p| found(p).is_none()) {
+            line(false, false, format!("panes: there is no program `{program}` of `restart` on the search path"));
+        }
+    } else if !kept.restart.is_empty() {
+        line(false, false, "panes: `restart` has no effect without `keep = true`".into());
+    }
     let mut without: Vec<(&str, Vec<&str>)> = Vec::new();
     for s in sessions.iter().filter(|s| s.remote_control) {
         let Some(why) = Env::of(s).ok().and_then(|e| env::no_remote_control(s, &e)) else { continue };

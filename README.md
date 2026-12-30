@@ -70,7 +70,8 @@ next round, roost cannot see it, and the session comes back.
 **The machine restarts, or tmux ends.** roost starts tmux, makes the windows with
 their names, order and layout, and starts each session with its last conversation.
 If a layout does not fit any more, the panes stand in a grid. Work that the agent
-did in the background is gone; the `wake` text can remind it.
+did in the background is gone; the `wake` text can remind it. Your other panes come back too, if
+you want that: see [Panes that are no agents](#panes-that-are-no-agents).
 
 **An agent asks something when it starts.** roost answers only the questions that
 it knows from the settings. For claude it knows one itself: how to resume a long
@@ -99,7 +100,7 @@ where a shell waits.
 | `roost restart NAME...` | asks for a restart with the same conversation; one of the next rounds does it |
 | `roost off NAME...` or `all` | leaves it alone; it does not end the session |
 | `roost on NAME...` or `all` | looks after it again, and forgets the counted starts |
-| `roost save` | writes down conversations, panes and windows; each round does it too |
+| `roost save` | writes down conversations, panes and windows; each round does it too. It does not write over panes that are not brought back yet |
 | `roost tick [--dry-run]` | one round |
 | `roost watch [--every 60s] [--dry-run]` | one round after the other, until Ctrl-C |
 | `roost install [--dry-run]` | the systemd user timer: one round each minute |
@@ -242,6 +243,46 @@ roost only reports these, at most once in an hour.
 A build program whose first argument is `top`, `status`, `--status`, `--help`, `-h`, `--version` or
 `-V` only looks, and is no build: `buildq top` can run for days.
 
+### Panes that are no agents
+
+Beside your agents you have other panes: a viewer for builds or containers, a shell in some
+folder. roost can bring them back after the tmux server is gone. It is off unless you switch it on:
+
+    [panes]
+    keep = true
+    restart = ["buildq top", "htop"]
+
+| Name | Default | Meaning |
+|---|---|---|
+| `keep` | `false` | remember all windows and panes of `tmux_session`, and bring them back |
+| `restart` | none | the command lines that are started again |
+
+After a restart of the computer, or when tmux ended, the windows have their names, order and layout
+again, each pane is in its folder, and an empty shell is an empty shell. A program is started again
+only when its command line is in `restart`. Every other pane gets a shell, with one line that says
+which program ran there.
+
+**What matches.** An entry is a program and its arguments, written like a command line, without a
+path. The file name of the running program (for a script: of the script, not of `python3` or `bash`)
+is the first word, and its arguments are exactly the others. So `"buildq top"` does not match
+`buildq top --once`, and `"htop"` does not match `sudo htop`. What is typed is the entry itself,
+so the shell of the pane has to find the program. roost looks at what is in front in the pane: of a
+pipe that is the first program, and the rest of the pipe does not come back.
+
+**Once only.** While the same tmux server runs, roost only writes down what it sees: a pane that you
+close stays closed, and a program that you end is not started again. That holds for the whole tmux
+session too, as long as the server runs (with other sessions). When the last session ends, the server
+ends, and roost cannot tell that from a restart of the computer: it brings back what it saw last.
+
+If you make the tmux session yourself after a restart, before the first round, roost adds no panes to
+it. The old picture is then in `~/.local/state/roost/layout.before.toml`. To have it after all: end
+the tmux session, and give that file the name `layout.toml`.
+
+The state holds the folder of each pane, the entries of `restart` that ran, and only the name of
+every other program, never its arguments or variables. `roost status` shows the kept windows,
+`roost tick --dry-run` what a round would bring back, `roost doctor` which programs of `restart` are
+not there.
+
 ### `[tool.NAME]`
 
 Describes another agent, or changes what roost knows about `claude` or `codex`. Only
@@ -287,7 +328,11 @@ which it finds.
 - With several sessions in one `dir`, "the newest conversation" can be that of a
   neighbour. This matters only when no number is saved yet.
 - It makes windows in one tmux session. Sessions in other tmux sessions are found
-  and restarted in their panes, but their layout is not saved.
+  and restarted in their panes, but their layout is not saved, and `[panes]` does not
+  look there.
+- Kept panes come back without their variables, history and screen text. Which window
+  and pane was active is not kept, and a window keeps the name it had, also when tmux
+  named it by its program before.
 - A restart types Escape first, so it interrupts what the agent does at that
   moment. Use `busy` if that matters.
 - What an agent did in the background is lost when it ends.

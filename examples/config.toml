@@ -12,6 +12,12 @@ min_memory = "2G"
 min_disk = "50G"
 old_build = "3h"
 
+# Also bring back the other panes of the tmux session after it is gone: shells in their folders,
+# and these command lines, exactly as written. Off unless `keep = true`.
+#[panes]
+#keep = true
+#restart = ["buildq top", "htop"]
+
 # claude asks this in a folder that it does not know. Answer it only if you trust the folders
 # below. Take the text and the keys from the screen of your version: here the first line is "No".
 #[[tool.claude.answer]]

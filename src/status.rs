@@ -2,6 +2,8 @@
 
 use serde_json::json;
 
+use crate::layout::Saved;
+use crate::panes;
 use crate::round::Round;
 use crate::state::Mark;
 use crate::util::{ago, clock, now, say};
@@ -52,8 +54,13 @@ pub fn show(round: &Round, as_json: bool) {
         }
         rows.push((n, text));
     }
+    let saved = round.config.panes.keep.then(|| Saved::load(state)).filter(|s| !s.server.is_empty());
+    let waiting = saved.as_ref().is_some_and(|s| round.tmux.identity().as_ref() != Some(&s.server));
+    let kept = saved.as_ref().map(panes::lines).unwrap_or_default();
     if as_json {
-        say(&json!({ "last_round": last, "all_off": all_off, "sessions": list }).to_string());
+        let windows: Vec<_> = kept.iter().map(|(w, what)| json!({ "window": w, "panes": what })).collect();
+        let panes = json!({ "waiting": waiting, "windows": windows });
+        say(&json!({ "last_round": last, "all_off": all_off, "sessions": list, "panes": panes }).to_string());
         return;
     }
     say(&match last {
@@ -63,6 +70,10 @@ pub fn show(round: &Round, as_json: bool) {
     let width = rows.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
     for (n, text) in rows {
         say(&format!("{n:width$}  {text}"));
+    }
+    for (window, what) in kept {
+        let waiting = if waiting { ", to be brought back" } else { "" };
+        say(&format!("kept window `{window}`{waiting}: {what}"));
     }
     for e in state.last_events(5) {
         say(&e);

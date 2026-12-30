@@ -13,10 +13,15 @@ use crate::procs::{self, Table};
 use crate::state::{Mark, State};
 use crate::tmux::Tmux;
 use crate::util::{ago, clock, complain, now, quote, run, shell, which};
-use crate::{coor, env, layout, server};
+use crate::{coor, env, layout, panes, server};
 
 /// The time limit for the commands of the settings.
 const COMMAND: Duration = Duration::from_secs(20);
+
+/// How often a round tries to bring the panes back before it gives up.
+const TRIES: u32 = 3;
+/// The note on a pane that has its command line.
+const TYPED: &str = "@roost-typed";
 
 pub struct Round<'a> {
     pub config: &'a Config,
@@ -179,6 +184,83 @@ impl<'a> Round<'a> {
         layout::save(self.config, f, &self.tmux);
     }
 
+    /// After the tmux server is gone: makes the kept panes again, once.
+    fn bring_back(&self) {
+        let (config, state) = (self.config, self.state);
+        let f = self.look();
+        let mut saved = match panes::due(config, &f, &self.tmux) {
+            None => return,
+            Some(panes::Due::Aside) => {
+                panes::set_aside(state, &self.tmux);
+                return self.tell(&format!(
+                    "a tmux session `{}` was there before roost could bring back the kept panes. I leave it as it is; the old picture is in {}",
+                    self.tmux.session,
+                    panes::ASIDE
+                ));
+            }
+            Some(panes::Due::Back(saved)) => saved,
+        };
+        if self.dry() {
+            for (window, what) in panes::lines(&saved) {
+                state.log(&format!("would bring back the window `{window}`: {what}"));
+            }
+            return;
+        }
+        let done = panes::bring_back(config, &f, &self.tmux, self.home, &mut saved).and_then(|all| {
+            let typed: Vec<_> = all.iter().filter_map(|b| self.type_back(b).err()).collect();
+            typed.first().map_or(Ok(all.len()), |e| Err(e.clone()))
+        });
+        match done {
+            Ok(n) => {
+                if !saved.window.is_empty() {
+                    state.log(&format!("brought back the windows, with {n} panes that are no sessions"));
+                }
+                panes::done(state, &self.tmux, saved);
+                state.clear_common("restore-tries");
+            }
+            Err(e) => {
+                let before = state.get_common("restore-tries").unwrap_or_default();
+                let before = before.split_once(' ').filter(|(server, _)| *server == saved.server);
+                let tries = before.and_then(|(_, n)| n.parse::<u32>().ok()).unwrap_or(0) + 1;
+                if tries < TRIES {
+                    state.set_common("restore-tries", &format!("{} {tries}", saved.server));
+                    state.log(&format!("not all kept panes are back, I try again: {e}"));
+                } else {
+                    panes::set_aside(state, &self.tmux);
+                    state.clear_common("restore-tries");
+                    self.tell(&format!("I could not bring back all kept panes: {e}. The old picture is in {}", panes::ASIDE));
+                }
+            }
+        }
+    }
+
+    /// Types the command line of a pane that was brought back.
+    fn type_back(&self, b: &panes::Back) -> Result<(), String> {
+        let allowed = &self.config.panes.restart;
+        let Some(line) = panes::line(allowed, &b.kept) else { return Ok(()) };
+        if self.tmux.note(&b.pane, TYPED).is_some() {
+            return Ok(());
+        }
+        // Does its program run there? A round that was stopped here may have typed it.
+        let runs = || {
+            let pid = self.tmux.panes().iter().find(|p| p.id == b.pane).map(|p| p.pid);
+            !b.kept.run.is_empty() && pid.is_some_and(|pid| panes::look(allowed, &Table::read(), pid).run == b.kept.run)
+        };
+        if !runs() {
+            self.wait_for_shell(&b.pane)?;
+            self.tmux.press(&b.pane, &["C-e", "C-u"])?;
+            self.tmux.write(&b.pane, &line)?;
+            self.tmux.press(&b.pane, &["Enter"])?;
+        }
+        self.tmux.set_note(&b.pane, TYPED, "1")?;
+        // The next save has to see the program, not the shell before it.
+        let end = Instant::now() + Duration::from_secs(3);
+        while allowed.contains(&b.kept.run) && !runs() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
     /// Turns load checks on again that a round before had no time to turn on.
     fn repair(&self) {
         if self.dry() {
@@ -199,6 +281,10 @@ impl<'a> Round<'a> {
                 return;
             }
         }
+        // `off all` means: start nothing. The picture stays until then.
+        if self.state.get_common("all-off").is_none() {
+            self.bring_back();
+        }
         let f = self.look();
         self.save(&f);
         let mut begun = Vec::new();
@@ -212,6 +298,8 @@ impl<'a> Round<'a> {
     /// Starts these sessions now: no waiting time, no limit, also after a normal end.
     pub fn up(&self, sessions: &[&'a Session]) -> bool {
         self.repair();
+        // Before a session makes its pane in a new tmux session.
+        self.bring_back();
         let f = self.look();
         self.save(&f);
         let mut begun = Vec::new();

@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::util::{complain, now, say, stamp, write_whole};
+use crate::util::{complain, now, say, stamp, write_private, write_whole};
 
 /// A fact about one session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -99,6 +99,21 @@ impl State {
 
     pub fn set_common(&self, name: &str, text: &str) {
         self.write(&self.dir.join(name), text);
+    }
+
+    /// A common fact in a file that only its owner may read, also when it was there before.
+    pub fn set_private(&self, name: &str, text: &str) {
+        let path = self.dir.join(name);
+        if self.dry {
+            return self.write(&path, text);
+        }
+        let made = std::fs::create_dir_all(&self.dir).map_err(|e| format!("cannot make {}: {e}", self.dir.display()));
+        match made.and_then(|()| write_private(&path, &format!("{text}\n"))) {
+            Ok(()) => {
+                self.memory.borrow_mut().remove(&path);
+            }
+            Err(e) => complain(&e),
+        }
     }
 
     pub fn clear_common(&self, name: &str) {
