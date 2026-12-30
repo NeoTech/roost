@@ -274,9 +274,14 @@ close stays closed, and a program that you end is not started again. That holds 
 session too, as long as the server runs (with other sessions). When the last session ends, the server
 ends, and roost cannot tell that from a restart of the computer: it brings back what it saw last.
 
-If you make the tmux session yourself after a restart, before the first round, roost adds no panes to
-it. The old picture is then in `~/.local/state/roost/layout.before.toml`. To have it after all: end
-the tmux session, and give that file the name `layout.toml`.
+You can type `tmux` after a restart, before the first round: while the session has at most one shell
+in which nothing runs (beside sessions of roost), roost adds the kept windows as new windows. Your
+shell stays as it is, and you stay in its window. If the session has more than that, roost adds no
+panes to it. The old picture is then in `~/.local/state/roost/layout.before.toml`. To have it after
+all: end the tmux session, and give that file the name `layout.toml`.
+
+While systemd says that the computer is stopping, roost does not write the picture, so that programs
+that end then are not forgotten.
 
 The state holds the folder of each pane, the entries of `restart` that ran, and only the name of
 every other program, never its arguments or variables. `roost status` shows the kept windows,

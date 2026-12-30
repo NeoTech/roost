@@ -131,8 +131,15 @@ because a command line can hold a password. Variables are not read at all. `layo
 another name. While it names the
 server that runs, a round only writes down. When it names another one, and the tmux session is not
 there, its panes are made, and then the picture takes the name of the new server. Until then nothing
-writes over it. A tmux session that is there with other panes was made by somebody else: the picture
-goes into `layout.before.toml`, and nothing is added.
+writes over it. A tmux session that is there already is only just made when, beside running sessions,
+it has at most one pane, a shell that waits with no process below it. People type `tmux` after a
+restart before the first round; then the panes are made in new windows, and that shell is not touched.
+A session with more was made by somebody else: the picture goes into `layout.before.toml`, and
+nothing is added.
+
+**Shutdown.** Programs end one after the other while tmux still runs. So the picture is not written
+when `systemctl is-system-running` says `stopping`. It is asked after the look at tmux, so that no
+stop can begin in between. The system manager is asked, not that of the user: it is the first to know.
 
 **No pane twice.** The command that makes a pane also sets `ROOST_PANE` in it: the old server, the
 window and the place. So there is no pane without its mark, also when roost is stopped right after,

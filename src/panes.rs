@@ -98,13 +98,21 @@ pub fn due(config: &Config, f: &Finder, tmux: &Tmux) -> Option<Due> {
     if !tmux.has_session() {
         return Some(Due::Back(saved));
     }
-    // There is a tmux session already. It is ours when roost has begun to fill it, or when
-    // all that is in it are sessions.
+    // There is a tmux session already. It is ours when roost has begun to fill it. It is only
+    // just made when, beside sessions, at most one shell is there and nothing happens in it:
+    // the user has typed `tmux` before the first round. Then the windows come beside it.
     let here: Vec<_> = f.panes.iter().filter(|p| p.session == tmux.session).collect();
     let begun = format!("{}/", saved.server);
     let ours = here.iter().any(|p| procs::variable(p.pid, MARK).is_some_and(|m| m.starts_with(&begun)));
     let running: Vec<_> = config.sessions.iter().filter_map(|s| f.pane_of(f.pid(s)?)).map(|p| &p.id).collect();
-    if ours || here.iter().all(|p| running.contains(&&p.id)) {
+    let idle = |pid| procs::shell_waits(&f.table, pid).is_ok() && f.table.below(pid).len() == 1;
+    let mut others = here.iter().filter(|p| !running.contains(&&p.id));
+    let new = match (others.next(), others.next()) {
+        (None, _) => true,
+        (Some(p), None) => idle(p.pid),
+        _ => false,
+    };
+    if ours || new {
         Some(Due::Back(saved))
     } else {
         Some(Due::Aside)

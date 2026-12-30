@@ -4,6 +4,9 @@
 //! server the same windows are made again: same names, same order, same layout. With
 //! `[panes] keep`, the picture also holds the other windows and panes; `panes.rs` brings them back.
 
+use std::process::Command;
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::agent::Finder;
@@ -11,6 +14,7 @@ use crate::config::{Config, Screen, Session};
 use crate::panes::{self, Kept};
 use crate::state::{Mark, State};
 use crate::tmux::Tmux;
+use crate::util::run;
 
 pub const FILE: &str = "layout.toml";
 
@@ -91,9 +95,20 @@ pub fn save(config: &Config, f: &Finder, tmux: &Tmux) {
     if now.is_empty() && !(same && !has_session) {
         return;
     }
+    // Asked after the look at tmux: if the computer does not stop now, it did not then either.
+    if !state.dry && stopping() {
+        return;
+    }
     if let Ok(text) = toml::to_string(&Saved { server, window: now }) {
         state.set_private(FILE, &text);
     }
+}
+
+/// Is the computer shutting down? Then the programs end one after the other, and empty shells
+/// are not the picture to keep. Without systemd nobody can say.
+fn stopping() -> bool {
+    let answer = run(Command::new("systemctl").arg("is-system-running"), Duration::from_secs(5));
+    answer.is_ok_and(|d| d.out.trim() == "stopping")
 }
 
 /// The picture of now, with those old windows that still count. `same`: the old picture is of

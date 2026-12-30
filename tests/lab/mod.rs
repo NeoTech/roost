@@ -51,6 +51,8 @@ exec "$@"
 "#;
 
 const SYSTEMCTL: &str = r#"#!/bin/bash
+# Asked before each picture of the windows; the log is for what changes something.
+[ "$1" = is-system-running ] && { echo running; exit 0; }
 echo "$*" >>"$LAB/systemctl.log"
 "#;
 

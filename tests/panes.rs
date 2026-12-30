@@ -211,6 +211,19 @@ fn a_closed_tmux_session_stays_closed_while_the_server_runs() {
     assert!(lab.tmux(&["list-sessions"]).contains("no server") || lab.tmux(&["list-sessions"]).contains("error connecting"));
 }
 
+/// One round that is ended right after its `n`th command to tmux with `word` in it.
+fn stopped_round(lab: &Lab, word: &str, n: u32) {
+    fs::remove_file(lab.dir.join("bin/tmux")).unwrap();
+    lab.link_as("tmux", "real-tmux");
+    lab.program(
+        "tmux",
+        "#!/bin/bash\n\"$LAB/bin/real-tmux\" \"$@\"\ne=$?\nif [ -s \"$LAB/cut\" ]; then\n    { read -r left; IFS= read -r word; } <\"$LAB/cut\"\n    if [[ \" $* \" == *\"$word\"* ]]; then\n        left=$((left - 1))\n        if [ $left -gt 0 ]; then printf '%s\\n%s\\n' $left \"$word\" >\"$LAB/cut\"; else : >\"$LAB/cut\"; kill -9 $PPID; fi\n    fi\nfi\nexit $e\n",
+    );
+    fs::write(lab.dir.join("cut"), format!("{n}\n{word}\n")).unwrap();
+    let o = lab.roost(&["tick"]);
+    assert!(!o.status.success() && lab.file("cut").is_empty(), "{word} {n}: {}", text(&o));
+}
+
 /// roost is ended right after one of its commands to tmux; the next round goes on.
 #[test]
 fn a_restore_that_was_stopped_makes_nothing_twice() {
@@ -229,15 +242,7 @@ fn a_restore_that_was_stopped_makes_nothing_twice() {
         let before = arrange(&lab);
         lose_server(&lab);
         fs::write(lab.dir.join("started"), "").unwrap();
-        fs::remove_file(lab.dir.join("bin/tmux")).unwrap();
-        lab.link_as("tmux", "real-tmux");
-        lab.program(
-            "tmux",
-            "#!/bin/bash\n\"$LAB/bin/real-tmux\" \"$@\"\ne=$?\nif [ -s \"$LAB/cut\" ]; then\n    { read -r left; IFS= read -r word; } <\"$LAB/cut\"\n    if [[ \" $* \" == *\"$word\"* ]]; then\n        left=$((left - 1))\n        if [ $left -gt 0 ]; then printf '%s\\n%s\\n' $left \"$word\" >\"$LAB/cut\"; else : >\"$LAB/cut\"; kill -9 $PPID; fi\n    fi\nfi\nexit $e\n",
-        );
-        fs::write(lab.dir.join("cut"), format!("{n}\n{word}\n")).unwrap();
-        let o = lab.roost(&["tick"]);
-        assert!(!o.status.success() && lab.file("cut").is_empty(), "{word} {n}: {}", text(&o));
+        stopped_round(&lab, word, n);
         lab.tick();
         wait(&format!("the picture after a stop at {word} {n}"), || picture(&lab) == wanted(&before));
         lab.tick();
@@ -262,20 +267,108 @@ fn two_rounds_at_once_make_nothing_twice() {
     assert_eq!(started(&lab), ["buildq top", "dash-view", "log-view"]);
 }
 
+/// The user types `tmux` before the first round: a session with one shell. Gives its pane.
+fn types_tmux(lab: &Lab) -> String {
+    let home = lab.home.to_str().unwrap().to_string();
+    lab.tmux(&["new-session", "-d", "-s", "lab", "-n", "bash", "-x", "200", "-y", "50", "-c", &home]);
+    let pane = lab.tmux(&["list-panes", "-s", "-t", "lab", "-F", "#{pane_id}"]);
+    wait("the shell", || lab.tmux(&["capture-pane", "-p", "-t", &pane]).contains('$'));
+    pane
+}
+
+/// The window in front, and what the pane of the user shows.
+fn seen(lab: &Lab, pane: &str) -> (String, String, String) {
+    let front = lab.tmux(&["display-message", "-p", "-t", "lab:", "#{window_id} #{pane_id}"]);
+    let own = lab.tmux(&["display-message", "-p", "-t", pane, "#{window_id} #{window_panes} #{pane_pid}"]);
+    (front, own, lab.tmux(&["capture-pane", "-p", "-t", pane]))
+}
+
+/// All but the window of the user, which is the first one.
+fn beside_the_user(lab: &Lab) -> Vec<String> {
+    picture(lab).split_off(1)
+}
+
 #[test]
-fn a_tmux_session_of_the_user_is_left_as_it_is() {
-    let lab = lab("panes-aside");
-    arrange(&lab);
+fn a_session_with_one_waiting_shell_gets_the_windows_beside_it() {
+    let lab = lab("panes-typed");
+    let before = arrange(&lab);
     lose_server(&lab);
-    let text = state(&lab, "layout.toml");
-    lab.tmux(&["new-session", "-d", "-s", "lab", "-n", "mine"]);
+    fs::write(lab.dir.join("started"), "").unwrap();
+    let pane = types_tmux(&lab);
+    let user = seen(&lab, &pane);
     let out = lab.tick();
-    assert!(out.contains("was there before roost"), "{out}");
-    assert_eq!(state(&lab, "layout.before.toml").trim_end(), text.trim_end());
-    // Its own pane, and one for the session.
-    assert_eq!(lab.pane_count(), 2);
-    assert_eq!(lab.tick(), "");
-    assert_eq!(lab.pane_count(), 2);
+    assert!(out.contains("brought back the windows"), "{out}");
+    wait("the programs", || beside_the_user(&lab) == wanted(&before));
+    assert_eq!(seen(&lab, &pane), user);
+    assert_eq!(started(&lab), ["buildq top", "dash-view", "log-view"]);
+    lab.tick();
+    assert_eq!(beside_the_user(&lab), wanted(&before));
+}
+
+#[test]
+fn a_stopped_round_beside_the_shell_of_the_user_makes_nothing_twice() {
+    for (i, (word, n)) in [("new-window", 1), ("split-window", 3), ("new-window", 3), ("Enter", 1)].into_iter().enumerate() {
+        let lab = lab(&format!("panes-own-{i}"));
+        let before = arrange(&lab);
+        lose_server(&lab);
+        fs::write(lab.dir.join("started"), "").unwrap();
+        let pane = types_tmux(&lab);
+        let user = seen(&lab, &pane);
+        stopped_round(&lab, word, n);
+        lab.tick();
+        wait(&format!("the picture after a stop at {word} {n}"), || beside_the_user(&lab) == wanted(&before));
+        lab.tick();
+        assert_eq!(beside_the_user(&lab), wanted(&before), "{word} {n}");
+        assert_eq!(seen(&lab, &pane), user, "{word} {n}");
+        assert_eq!(started(&lab), ["buildq top", "dash-view", "log-view"], "{word} {n}");
+    }
+}
+
+#[test]
+fn a_session_of_the_user_with_more_is_left_as_it_is() {
+    for (name, program) in [("panes-aside-program", true), ("panes-aside-shells", false)] {
+        let lab = lab(name);
+        arrange(&lab);
+        lose_server(&lab);
+        let text = state(&lab, "layout.toml");
+        let pane = types_tmux(&lab);
+        if program {
+            run_in(&lab, &pane, "editor");
+        } else {
+            lab.tmux(&["split-window", "-d", "-t", &pane]);
+        }
+        let panes = lab.pane_count();
+        let out = lab.tick();
+        assert!(out.contains("was there before roost"), "{name}: {out}");
+        assert_eq!(state(&lab, "layout.before.toml").trim_end(), text.trim_end());
+        // What was there, and one pane for the session.
+        assert_eq!(lab.pane_count(), panes + 1, "{name}");
+        assert_eq!(lab.tick(), "");
+        assert_eq!(lab.pane_count(), panes + 1, "{name}");
+    }
+}
+
+#[test]
+fn nothing_is_written_while_the_computer_stops() {
+    let lab = lab("panes-stopping");
+    lab.program(
+        "systemctl",
+        "#!/bin/bash\n[ \"$1\" = is-system-running ] || exit 0\n[ -e \"$LAB/stopping\" ] && { echo stopping; exit 1; }\necho running\n",
+    );
+    arrange(&lab);
+    let text = state(&lab, "layout.toml");
+    assert!(text.contains("dash-view"), "{text}");
+    fs::write(lab.dir.join("stopping"), "").unwrap();
+    let all = lab.tmux(&["list-panes", "-s", "-t", "lab", "-F", "#{pane_id} #{pane_pid}"]);
+    let (pane, pid) = all.lines().filter_map(|l| l.split_once(' ')).find(|(_, pid)| front(pid) == "dash-view").unwrap();
+    lab.tmux(&["send-keys", "-t", pane, "C-c"]);
+    wait("the end of the program", || front(pid).is_empty());
+    lab.tick();
+    lab.ok(&["save"]);
+    assert_eq!(state(&lab, "layout.toml"), text);
+    fs::remove_file(lab.dir.join("stopping")).unwrap();
+    lab.tick();
+    assert!(!state(&lab, "layout.toml").contains("dash-view"));
 }
 
 #[test]
