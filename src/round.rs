@@ -40,17 +40,21 @@ struct Begun<'a> {
     asked: Option<(String, Instant)>,
 }
 
+/// First arguments with which a build program only looks: `buildq top` builds nothing.
+const LOOKS: [&str; 7] = ["top", "status", "--status", "--help", "-h", "--version", "-V"];
+
+/// Is this process a build? Only the first argument says that it is none: `cargo run -- --help`
+/// is a build.
+fn builds(programs: &[String], p: &procs::Proc) -> bool {
+    programs.contains(&p.name) && !p.program().1.first().is_some_and(|a| LOOKS.contains(&a.as_str()))
+}
+
 /// Is something at work that a restart would end?
 pub fn busy(s: &Session, config: &Config, table: &Table, pid: u32) -> Option<String> {
     let programs = &config.limits.build_programs;
     let below: Vec<u32> = table.below(pid).iter().skip(1).map(|p| p.pid).collect();
     let build = table.all.values().find(|p| {
-        // `buildq top` and `buildq --status` only look.
-        let looks = p.name == "buildq" && matches!(p.args.get(1).map(String::as_str), Some("top" | "--status"));
-        p.pid != pid
-            && programs.contains(&p.name)
-            && !looks
-            && (below.contains(&p.pid) || Table::cwd(p.pid).is_some_and(|d| d.starts_with(&s.dir)))
+        p.pid != pid && builds(programs, p) && (below.contains(&p.pid) || Table::cwd(p.pid).is_some_and(|d| d.starts_with(&s.dir)))
     });
     if let Some(p) = build {
         return Some(format!("{} (process {}) runs", p.name, p.pid));
@@ -599,7 +603,7 @@ impl<'a> Round<'a> {
         }
         if let Some(most) = l.old_build {
             let table = Table::read();
-            let old = |p: &&procs::Proc| l.build_programs.contains(&p.name) && table.age(p) > most.0.as_secs();
+            let old = |p: &&procs::Proc| builds(&l.build_programs, p) && table.age(p) > most.0.as_secs();
             let mut old: Vec<_> = table.all.values().filter(old).collect();
             // The oldest one says enough; the others are often its children.
             old.sort_by_key(|p| p.started);
@@ -625,4 +629,25 @@ fn disk_free(home: &Path) -> Result<u64, String> {
     let d = run(std::process::Command::new("df").args(["-P", "-k", "--"]).arg(home), COMMAND)?;
     let free = d.out.lines().nth(1).and_then(|l| l.split_whitespace().nth(3)?.parse::<u64>().ok());
     free.map(|k| k / 1024).ok_or_else(|| format!("cannot read the free disk: {}", d.why()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_viewer_is_no_build() {
+        let programs = ["cargo".to_string(), "buildq".to_string()];
+        let is = |line: &str| {
+            let args: Vec<String> = line.split(' ').map(String::from).collect();
+            let name = args.first().cloned().unwrap_or_default();
+            builds(&programs, &procs::Proc { name, args, ..procs::Proc::default() })
+        };
+        for build in ["cargo", "cargo build", "buildq cargo test", "buildq -- top", "cargo run -- --help", "cargo -v build"] {
+            assert!(is(build), "{build}");
+        }
+        for other in ["buildq top", "buildq top --once", "buildq --status", "cargo --version", "cargo -V", "cargo --help", "top"] {
+            assert!(!is(other), "{other}");
+        }
+    }
 }

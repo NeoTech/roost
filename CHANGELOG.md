@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 (not released)
+
+- A viewer is no build any more: a build program with `top`, `status`, `--status`, `--help` or
+  `--version` as its first argument is not counted, neither for "busy" nor for `old_build`.
+
 ## 0.3.0
 
 - Programs to download for Linux (x86-64 and ARM), and `roost self-update`, which installs the newest

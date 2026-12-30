@@ -630,3 +630,19 @@ fn a_laboratory_leaves_nothing_behind() {
     let after = Lab { home: dir.join("home"), dir };
     assert!(after.processes().is_empty());
 }
+
+#[test]
+fn a_viewer_is_no_build() {
+    let lab = Lab::new("viewer");
+    lab.settings(&format!("[limits]\nold_build = \"1s\"\n{}", lab.session("one", "")));
+    lab.tick();
+    let old = lab.pid("one");
+    let mut viewer = lab.command("cargo").arg("top").current_dir(lab.home.join("one")).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    lab.ok(&["restart", "one"]);
+    let out = lab.tick();
+    assert!(!out.contains("a build runs") && lab.pid("one").is_some() && lab.pid("one") != old, "{out}");
+    assert!(viewer.try_wait().unwrap().is_none());
+    viewer.kill().unwrap();
+    viewer.wait().unwrap();
+}

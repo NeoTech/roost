@@ -239,6 +239,9 @@ roost only reports these, at most once in an hour.
 | `old_build` | none | a build that runs for longer than this |
 | `build_programs` | `cargo`, `rustc`, `make`, `ninja`, `buildq` | what a build is, here and for "busy" |
 
+A build program whose first argument is `top`, `status`, `--status`, `--help`, `-h`, `--version` or
+`-V` only looks, and is no build: `buildq top` can run for days.
+
 ### `[tool.NAME]`
 
 Describes another agent, or changes what roost knows about `claude` or `codex`. Only
